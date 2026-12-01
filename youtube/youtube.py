@@ -4,6 +4,10 @@ import os
 
 import time
 
+import subprocess
+
+import json
+
 
 class Youtube:
 
@@ -15,109 +19,101 @@ class Youtube:
 
         self.format = ["mp3", "m4a", "WAV", "1080", "720", "480", "360", "144"]
 
-        self.scrape_api = "NzcyYjQ1NTI0NzdjMTVjYTVhOGYyMDBlYTRhOGQyYTgwZDk4OTAxZGI4NDJkN2FhYzRmM2VjYTMyYTNlMTQwOHxNVGM1TmpBME16RTBORFl3TWc9PQ=="
+        self.cookies_file = os.getenv("YTDLP_COOKIES")
 
-        self.base_url = "https://cnv.cx/v2/converter"
+        self.browser = os.getenv("YTDLP_BROWSER")
 
-        self.iframe_url = "https://iframe.y2meta-uk.com/"
+    def _yt_cmd(self, extra_args):
 
-        self.session = requests.Session()
+        cmd = ["yt-dlp", "--no-playlist", "--no-warnings"]
 
-        self.headers = {
+        cmd.extend(extra_args)
 
-            "User-Agent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:158.0) Gecko/20100101 Firefox/158.0",
+        if self.cookies_file:
 
-            "Accept": "*/*",
+            cmd.extend(["--cookies", self.cookies_file])
 
-            "Accept-Language": "en-US,en;q=0.9",
+        elif self.browser:
 
-            "Accept-Encoding": "gzip, deflate, br, zstd",
+            cmd.extend(["--cookies-from-browser", self.browser])
 
-            "Content-Type": "application/x-www-form-urlencoded",
+        return cmd
 
-            "key": self.scrape_api,
+    def _run_yt(self, url, fmt):
 
-            "Origin": "https://iframe.y2meta-uk.com",
+        if fmt in ("mp3", "m4a", "WAV"):
 
-            "Referer": "https://iframe.y2meta-uk.com/",
+            audio_fmt = "mp3" if fmt == "WAV" else fmt
 
-            "Connection": "keep-alive",
+            extra = [
 
-            "Sec-Fetch-Dest": "empty",
+                "-x",
 
-            "Sec-Fetch-Mode": "cors",
+                "--audio-format",
 
-            "Sec-Fetch-Site": "cross-site",
+                audio_fmt,
 
-            "Pragma": "no-cache",
+                "--audio-quality",
 
-            "Cache-Control": "no-cache",
+                "0",
 
-            "TE": "trailers",
+                "-g",
 
-        }
+                "--print",
 
-    def _establish_session(self):
+                "%(title)s",
 
-        try:
+                "--print",
 
-            self.session.get(self.iframe_url, headers=self.headers, timeout=15)
+                "%(thumbnail)s",
 
-        except Exception:
+            ]
 
-            pass
+        else:
 
-    def _extract_video_id(self, url):
+            height = fmt.replace("p", "") if fmt.endswith("p") else fmt
 
-        if "youtu.be/" in url:
+            extra = [
 
-            return url.split("youtu.be/")[-1].split("?")[0].split("&")[0]
+                "-f",
 
-        if "v=" in url:
+                f"bestvideo[height<={height}]+bestaudio/best[height<={height}]/best",
 
-            return url.split("v=")[-1].split("&")[0].split("#")[0]
+                "-g",
 
-        return None
+                "--print",
 
-    def _fetch_key(self, video_id):
+                "%(title)s",
 
-        if not video_id:
+                "--print",
 
-            return self.scrape_api
+                "%(thumbnail)s",
 
-        try:
+            ]
 
-            key_headers = dict(self.headers)
+        extra.append(url)
 
-            key_headers.pop("Content-Type", None)
+        cmd = self._yt_cmd(extra)
 
-            key_headers.pop("key", None)
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
 
-            response = self.session.get(
+        if result.returncode != 0:
 
-                f"https://cnv.cx/v2/sanity/key?id={video_id}",
+            raise Exception(f"yt-dlp failed: {result.stderr.strip()}")
 
-                headers=key_headers,
+        lines = [line for line in result.stdout.splitlines() if line.strip()]
 
-                timeout=15,
+        if not lines:
 
-            )
+            raise Exception("yt-dlp returned no output")
 
-            if response.status_code == 200:
+        download_url = lines[-1]
 
-                data = response.json()
+        title = lines[0] if len(lines) > 1 else None
 
-                key = data.get("key") or data.get("token") or data.get("apiKey")
+        thumb = lines[1] if len(lines) > 2 else None
 
-                if key:
-
-                    return key
-
-        except Exception:
-
-            pass
-
-        return self.scrape_api
+        return download_url, title, thumb
 
     def search(self, q, limit=10):
 
@@ -197,59 +193,11 @@ class Youtube:
 
             raise Exception(error)
 
-        data = {
-
-            "link": url,
-
-            "format": fmt,
-
-            "audioBitrate": "256",
-
-            "videoQuality": "720",
-
-            "filenameStyle": "pretty",
-
-            "vCodec": "h264",
-
-        }
-
-        self._establish_session()
-
-        video_id = self._extract_video_id(url)
-
-        fresh_key = self._fetch_key(video_id)
-
-        request_headers = dict(self.headers)
-
-        request_headers["key"] = fresh_key
-
-        response = self.session.post(self.base_url, headers=request_headers, data=data)
-
-        print(response)
-
-        if response.status_code != 200:
-
-            raise Exception(f"Download initialization failed: {response.text}")
-
-        result = response.json()
-
-        print(result)
-
-        if result.get("status") != "tunnel":
-
-            raise Exception("Download initialization failed")
-
-        download_url = result.get("url")
-
-        filename = result.get("filename")
-
-        title = filename
-
-        thumb = None
+        download_url, title, thumb = self._run_yt(url, fmt)
 
         results = {
 
-            "title": title,
+            "title": title or "YouTube Video",
 
             "thumb": thumb,
 
@@ -263,7 +211,7 @@ class Youtube:
 
         for _ in range(retries):
 
-            response = self.session.get(progress_url, headers=self.headers, timeout=15)
+            response = requests.get(progress_url, timeout=15)
 
             data = response.json()
 
