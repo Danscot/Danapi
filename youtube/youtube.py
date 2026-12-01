@@ -43,19 +43,11 @@ class Youtube:
 
         if fmt in ("mp3", "m4a", "WAV"):
 
-            audio_fmt = "mp3" if fmt == "WAV" else fmt
-
             extra = [
 
-                "-x",
+                "-f",
 
-                "--audio-format",
-
-                audio_fmt,
-
-                "--audio-quality",
-
-                "0",
+                "bestaudio",
 
                 "-g",
 
