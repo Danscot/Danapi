@@ -8,6 +8,10 @@ import subprocess
 
 import json
 
+import sys
+
+import shutil
+
 
 class Youtube:
 
@@ -23,9 +27,21 @@ class Youtube:
 
         self.browser = os.getenv("YTDLP_BROWSER")
 
+        self.yt_path = shutil.which("yt-dlp")
+
+        if not self.yt_path:
+
+            venv_bin = os.path.dirname(sys.executable)
+
+            candidate = os.path.join(venv_bin, "yt-dlp")
+
+            if os.path.exists(candidate):
+
+                self.yt_path = candidate
+
     def _yt_cmd(self, extra_args):
 
-        cmd = ["yt-dlp", "--no-playlist", "--no-warnings"]
+        cmd = [self.yt_path, "--no-playlist", "--no-warnings"]
 
         cmd.extend(extra_args)
 
@@ -43,7 +59,7 @@ class Youtube:
 
         if fmt in ("mp3", "m4a", "WAV"):
 
-            extra = [
+            base_extra = [
 
                 "-f",
 
@@ -65,7 +81,7 @@ class Youtube:
 
             height = fmt.replace("p", "") if fmt.endswith("p") else fmt
 
-            extra = [
+            base_extra = [
 
                 "-f",
 
@@ -83,29 +99,41 @@ class Youtube:
 
             ]
 
-        extra.append(url)
+        clients = ["android", "tv_embedded", "web_embedded", "web"]
 
-        cmd = self._yt_cmd(extra)
+        last_error = None
 
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        for client in clients:
 
-        if result.returncode != 0:
+            extra = list(base_extra)
 
-            raise Exception(f"yt-dlp failed: {result.stderr.strip()}")
+            extra.insert(2, "--extractor-args")
 
-        lines = [line for line in result.stdout.splitlines() if line.strip()]
+            extra.insert(3, f"youtube:player_client={client}")
 
-        if not lines:
+            extra.append(url)
 
-            raise Exception("yt-dlp returned no output")
+            cmd = self._yt_cmd(extra)
 
-        download_url = lines[-1]
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
 
-        title = lines[0] if len(lines) > 1 else None
+            if result.returncode == 0:
 
-        thumb = lines[1] if len(lines) > 2 else None
+                lines = [line for line in result.stdout.splitlines() if line.strip()]
 
-        return download_url, title, thumb
+                if lines:
+
+                    download_url = lines[-1]
+
+                    title = lines[0] if len(lines) > 1 else None
+
+                    thumb = lines[1] if len(lines) > 2 else None
+
+                    return download_url, title, thumb
+
+            last_error = result.stderr.strip()
+
+        raise Exception(f"yt-dlp failed: {last_error or 'unknown error'}")
 
     def search(self, q, limit=10):
 
