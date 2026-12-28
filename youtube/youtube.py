@@ -4,15 +4,6 @@ import os
 
 import time
 
-import subprocess
-
-import json
-
-import sys
-
-import shutil
-
-
 class Youtube:
 
     def __init__(self):
@@ -23,117 +14,18 @@ class Youtube:
 
         self.format = ["mp3", "m4a", "WAV", "1080", "720", "480", "360", "144"]
 
-        self.cookies_file = os.getenv("YTDLP_COOKIES")
+        self.scrape_api = os.getenv(
+            "VIDEO_DOWNLOAD_API_KEY",
+            "dfcb6d76f2f6a9894gjkege8a4ab232222",
+        )
 
-        self.browser = os.getenv("YTDLP_BROWSER")
+        self.base_url = "https://p.savenow.to/api/v2/download"
 
-        self.yt_path = shutil.which("yt-dlp")
-
-        if not self.yt_path:
-
-            venv_bin = os.path.dirname(sys.executable)
-
-            candidate = os.path.join(venv_bin, "yt-dlp")
-
-            if os.path.exists(candidate):
-
-                self.yt_path = candidate
-
-    def _yt_cmd(self, extra_args):
-
-        cmd = [self.yt_path, "--no-playlist", "--no-warnings"]
-
-        cmd.extend(extra_args)
-
-        if self.cookies_file:
-
-            cmd.extend(["--cookies", self.cookies_file])
-
-        elif self.browser:
-
-            cmd.extend(["--cookies-from-browser", self.browser])
-
-        return cmd
-
-    def _run_yt(self, url, fmt):
-
-        if fmt in ("mp3", "m4a", "WAV"):
-
-            base_extra = [
-
-                "-f",
-
-                "bestaudio",
-
-                "-g",
-
-                "--print",
-
-                "%(title)s",
-
-                "--print",
-
-                "%(thumbnail)s",
-
-            ]
-
-        else:
-
-            height = fmt.replace("p", "") if fmt.endswith("p") else fmt
-
-            base_extra = [
-
-                "-f",
-
-                f"bestvideo[height<={height}]+bestaudio/best[height<={height}]/best",
-
-                "-g",
-
-                "--print",
-
-                "%(title)s",
-
-                "--print",
-
-                "%(thumbnail)s",
-
-            ]
-
-        clients = ["android", "tv_embedded", "web_embedded", "web"]
-
-        last_error = None
-
-        for client in clients:
-
-            extra = list(base_extra)
-
-            extra.insert(2, "--extractor-args")
-
-            extra.insert(3, f"youtube:player_client={client}")
-
-            extra.append(url)
-
-            cmd = self._yt_cmd(extra)
-
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-
-            if result.returncode == 0:
-
-                lines = [line for line in result.stdout.splitlines() if line.strip()]
-
-                if lines:
-
-                    download_url = lines[-1]
-
-                    title = lines[0] if len(lines) > 1 else None
-
-                    thumb = lines[1] if len(lines) > 2 else None
-
-                    return download_url, title, thumb
-
-            last_error = result.stderr.strip()
-
-        raise Exception(f"yt-dlp failed: {last_error or 'unknown error'}")
+        self.headers = {
+            "Accept": "application/json",
+            "Origin": "https://video-download-api.com",
+            "Referer": "https://video-download-api.com/",
+        }
 
     def search(self, q, limit=10):
 
@@ -150,7 +42,6 @@ class Youtube:
             "maxResults": limit + 5,
 
             "key": self.api_key,
-
         }
 
         response = requests.get(url, params=params)
@@ -166,10 +57,10 @@ class Youtube:
         videos = []
 
         for item in data.get("items", []):
-
+            
             if item["id"].get("kind") != "youtube#video":
 
-                continue
+                continue 
 
             video_id = item["id"].get("videoId")
 
@@ -190,7 +81,6 @@ class Youtube:
                 "channel": snippet["channelTitle"],
 
                 "description": snippet.get("description", ""),
-
             })
 
             if len(videos) == limit:
@@ -203,26 +93,79 @@ class Youtube:
 
         fmt = str(fmt.strip().replace('"', '').replace("'", ""))
 
-        if fmt not in self.format:
+        formats = {f.upper(): f for f in self.format}
+
+        if fmt.upper() not in formats:
 
             error = (
-
                 f"Available formats: {self.format}"
-
             )
 
             raise Exception(error)
 
-        download_url, title, thumb = self._run_yt(url, fmt)
+        fmt = formats[fmt.upper()]
+
+        params = {
+
+            "format": "wav" if fmt == "WAV" else fmt,
+
+            "url": url,
+
+            "apikey": self.scrape_api,
+        }
+
+        response = requests.get(
+            self.base_url,
+            params=params,
+            headers=self.headers,
+            timeout=30,
+        )
+
+        try:
+
+            data = response.json()
+
+        except ValueError:
+
+            data = {}
+
+        print(data)
+
+        if response.status_code != 200 or data.get("success") is not True:
+
+            message = (
+                data.get("message")
+                or data.get("text")
+                or f"Download initialization failed (HTTP {response.status_code})"
+            )
+
+            raise Exception(message)
+
+        info = data.get("info") or {}
+
+        title = data.get("title") or info.get("title")
+
+        thumb = info.get("image") or data.get("thumbnail_url")
+
+        download_url = data.get("url")
+
+        if not download_url:
+
+            progress_url = data.get("progress_url")
+
+            if not progress_url:
+
+                raise Exception("Download initialization failed: missing progress_url")
+
+            download_url = self.get_file(progress_url)
 
         results = {
 
-            "title": title or "YouTube Video",
+            "title": title,
 
             "thumb": thumb,
 
-            "download_url": download_url,
-
+            "download_url": download_url
         }
 
         return results
@@ -231,14 +174,36 @@ class Youtube:
 
         for _ in range(retries):
 
-            response = requests.get(progress_url, timeout=15)
+            response = requests.get(progress_url, timeout=30)
+
+            if response.status_code != 200:
+
+                raise Exception(f"Progress request failed (HTTP {response.status_code})")
 
             data = response.json()
 
-            if data.get("success") == 1:
+            progress = data.get("progress")
+
+            if progress is not None and progress < 1000:
+
+                time.sleep(3)
+
+                continue
+
+            if data.get("success") in (1, True) and data.get("download_url"):
 
                 return data.get("download_url")
 
-            time.sleep(1)
+            if progress is None or progress >= 1000:
+
+                message = (
+                    data.get("text")
+                    or data.get("message")
+                    or "Failed to get download URL"
+                )
+
+                raise Exception(message)
+
+            time.sleep(3)
 
         raise Exception("Failed to get download URL")
