@@ -4,7 +4,6 @@ import os
 
 import time
 
-
 class Youtube:
 
     def __init__(self):
@@ -15,109 +14,18 @@ class Youtube:
 
         self.format = ["mp3", "m4a", "WAV", "1080", "720", "480", "360", "144"]
 
-        self.scrape_api = "NzcyYjQ1NTI0NzdjMTVjYTVhOGYyMDBlYTRhOGQyYTgwZDk4OTAxZGI4NDJkN2FhYzRmM2VjYTMyYTNlMTQwOHxNVGM1TmpBME16RTBORFl3TWc9PQ=="
+        self.scrape_api = os.getenv(
+            "VIDEO_DOWNLOAD_API_KEY",
+            "dfcb6d76f2f6a9894gjkege8a4ab232222",
+        )
 
-        self.base_url = "https://cnv.cx/v2/converter"
-
-        self.iframe_url = "https://iframe.y2meta-uk.com/"
-
-        self.session = requests.Session()
+        self.base_url = "https://p.savenow.to/api/v2/download"
 
         self.headers = {
-
-            "User-Agent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:158.0) Gecko/20100101 Firefox/158.0",
-
-            "Accept": "*/*",
-
-            "Accept-Language": "en-US,en;q=0.9",
-
-            "Accept-Encoding": "gzip, deflate, br, zstd",
-
-            "Content-Type": "application/x-www-form-urlencoded",
-
-            "key": self.scrape_api,
-
-            "Origin": "https://iframe.y2meta-uk.com",
-
-            "Referer": "https://iframe.y2meta-uk.com/",
-
-            "Connection": "keep-alive",
-
-            "Sec-Fetch-Dest": "empty",
-
-            "Sec-Fetch-Mode": "cors",
-
-            "Sec-Fetch-Site": "cross-site",
-
-            "Pragma": "no-cache",
-
-            "Cache-Control": "no-cache",
-
-            "TE": "trailers",
-
+            "Accept": "application/json",
+            "Origin": "https://video-download-api.com",
+            "Referer": "https://video-download-api.com/",
         }
-
-    def _establish_session(self):
-
-        try:
-
-            self.session.get(self.iframe_url, headers=self.headers, timeout=15)
-
-        except Exception:
-
-            pass
-
-    def _extract_video_id(self, url):
-
-        if "youtu.be/" in url:
-
-            return url.split("youtu.be/")[-1].split("?")[0].split("&")[0]
-
-        if "v=" in url:
-
-            return url.split("v=")[-1].split("&")[0].split("#")[0]
-
-        return None
-
-    def _fetch_key(self, video_id):
-
-        if not video_id:
-
-            return self.scrape_api
-
-        try:
-
-            key_headers = dict(self.headers)
-
-            key_headers.pop("Content-Type", None)
-
-            key_headers.pop("key", None)
-
-            response = self.session.get(
-
-                f"https://cnv.cx/v2/sanity/key?id={video_id}",
-
-                headers=key_headers,
-
-                timeout=15,
-
-            )
-
-            if response.status_code == 200:
-
-                data = response.json()
-
-                key = data.get("key") or data.get("token") or data.get("apiKey")
-
-                if key:
-
-                    return key
-
-        except Exception:
-
-            pass
-
-        return self.scrape_api
 
     def search(self, q, limit=10):
 
@@ -134,7 +42,6 @@ class Youtube:
             "maxResults": limit + 5,
 
             "key": self.api_key,
-
         }
 
         response = requests.get(url, params=params)
@@ -150,10 +57,10 @@ class Youtube:
         videos = []
 
         for item in data.get("items", []):
-
+            
             if item["id"].get("kind") != "youtube#video":
 
-                continue
+                continue 
 
             video_id = item["id"].get("videoId")
 
@@ -174,7 +81,6 @@ class Youtube:
                 "channel": snippet["channelTitle"],
 
                 "description": snippet.get("description", ""),
-
             })
 
             if len(videos) == limit:
@@ -187,65 +93,71 @@ class Youtube:
 
         fmt = str(fmt.strip().replace('"', '').replace("'", ""))
 
-        if fmt not in self.format:
+        formats = {f.upper(): f for f in self.format}
+
+        if fmt.upper() not in formats:
 
             error = (
-
                 f"Available formats: {self.format}"
-
             )
 
             raise Exception(error)
 
-        data = {
+        fmt = formats[fmt.upper()]
 
-            "link": url,
+        params = {
 
-            "format": fmt,
+            "format": "wav" if fmt == "WAV" else fmt,
 
-            "audioBitrate": "256",
+            "url": url,
 
-            "videoQuality": "720",
-
-            "filenameStyle": "pretty",
-
-            "vCodec": "h264",
-
+            "apikey": self.scrape_api,
         }
 
-        self._establish_session()
+        response = requests.get(
+            self.base_url,
+            params=params,
+            headers=self.headers,
+            timeout=30,
+        )
 
-        video_id = self._extract_video_id(url)
+        try:
 
-        fresh_key = self._fetch_key(video_id)
+            data = response.json()
 
-        request_headers = dict(self.headers)
+        except ValueError:
 
-        request_headers["key"] = fresh_key
+            data = {}
 
-        response = self.session.post(self.base_url, headers=request_headers, data=data)
+        print(data)
 
-        print(response)
+        if response.status_code != 200 or data.get("success") is not True:
 
-        if response.status_code != 200:
+            message = (
+                data.get("message")
+                or data.get("text")
+                or f"Download initialization failed (HTTP {response.status_code})"
+            )
 
-            raise Exception(f"Download initialization failed: {response.text}")
+            raise Exception(message)
 
-        result = response.json()
+        info = data.get("info") or {}
 
-        print(result)
+        title = data.get("title") or info.get("title")
 
-        if result.get("status") != "tunnel":
+        thumb = info.get("image") or data.get("thumbnail_url")
 
-            raise Exception("Download initialization failed")
+        download_url = data.get("url")
 
-        download_url = result.get("url")
+        if not download_url:
 
-        filename = result.get("filename")
+            progress_url = data.get("progress_url")
 
-        title = filename
+            if not progress_url:
 
-        thumb = None
+                raise Exception("Download initialization failed: missing progress_url")
+
+            download_url = self.get_file(progress_url)
 
         results = {
 
@@ -253,8 +165,7 @@ class Youtube:
 
             "thumb": thumb,
 
-            "download_url": download_url,
-
+            "download_url": download_url
         }
 
         return results
@@ -263,14 +174,36 @@ class Youtube:
 
         for _ in range(retries):
 
-            response = self.session.get(progress_url, headers=self.headers, timeout=15)
+            response = requests.get(progress_url, timeout=30)
+
+            if response.status_code != 200:
+
+                raise Exception(f"Progress request failed (HTTP {response.status_code})")
 
             data = response.json()
 
-            if data.get("success") == 1:
+            progress = data.get("progress")
+
+            if progress is not None and progress < 1000:
+
+                time.sleep(3)
+
+                continue
+
+            if data.get("success") in (1, True) and data.get("download_url"):
 
                 return data.get("download_url")
 
-            time.sleep(1)
+            if progress is None or progress >= 1000:
+
+                message = (
+                    data.get("text")
+                    or data.get("message")
+                    or "Failed to get download URL"
+                )
+
+                raise Exception(message)
+
+            time.sleep(3)
 
         raise Exception("Failed to get download URL")
